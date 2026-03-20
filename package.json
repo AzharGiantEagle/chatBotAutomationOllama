@@ -1,0 +1,30 @@
+{
+  "name": "chatbot-automation-framework",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright JavaScript framework for chatbot HL and regression scenarios from Excel",
+  "scripts": {
+    "validate:data": "node scripts/validate-data.js",
+    "test": "playwright test",
+    "test:hl": "playwright test tests/hl.spec.js",
+    "test:regression": "playwright test tests/regression.spec.js",
+    "test:generated": "playwright test tests/generated.spec.js",
+    "test:headed": "playwright test --headed",
+    "test:generated:headed": "playwright test tests/generated.spec.js --headed",
+    "test:chathelper:headed": "playwright test tests/chathelper.spec.js --headed",
+    "report": "playwright show-report",
+    "test-regression:headed": "playwright test tests/regression.spec.js --headed",
+    "test-hl:headed": "playwright test tests/hl.spec.js --headed"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.54.2",
+    "dotenv": "^16.4.5",
+    "xlsx": "^0.18.5"
+  },
+  "dependencies": {
+    "@azure/core-auth": "^1.10.1",
+    "@azure/openai": "^2.0.0",
+    "exceljs": "^4.4.0",
+    "openai": "^6.27.0"
+  }
+}
