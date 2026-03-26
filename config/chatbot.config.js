@@ -6,7 +6,7 @@ module.exports = {
     chatOpenButtonXPath: "//button[contains(@class,'sc')]",
     inputXPath: "//input[@type='text']",
     sendButtonXPath: "//button[@data-testid='sendButton']",
-    botMessageXPath: "//div[@type='bot']//p",
+    botMessageXPath: "//div[@type='bot']/div[@type='bot'][not(.//img)]",
 
     inputSelector: 'textarea, input[type="text"], [contenteditable="true"]',
     sendButtonSelector: [
