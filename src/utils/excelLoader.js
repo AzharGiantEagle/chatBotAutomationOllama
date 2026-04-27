@@ -82,7 +82,7 @@ function buildGeneratedScenarios(rows) {
     const query = normalizeText(row.Query || row.query);
     const expectedResponse = normalizeText(row['Expected Response'] || row['Expected response']);
     
-    if (!description || !query || !expectedResponse) continue;
+    if (!description || !query) continue;
 
     scenarios.push({
       id: `generated-${index + 1}`,

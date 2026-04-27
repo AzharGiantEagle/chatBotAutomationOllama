@@ -11,6 +11,8 @@
     "test:generated": "playwright test tests/generated.spec.js",
     "test:headed": "playwright test --headed",
     "test:generated:headed": "playwright test tests/generated.spec.js --headed",
+    "test:msagenticai": "playwright test tests/msagenticai.spec.js",
+    "test:msagenticai:headed": "playwright test tests/msagenticai.spec.js --headed",
     "test:chathelper:headed": "playwright test tests/chathelper.spec.js --headed",
     "report": "playwright show-report",
     "test-regression:headed": "playwright test tests/regression.spec.js --headed",

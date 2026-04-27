@@ -104,11 +104,13 @@ async function writeScenarioResults(suiteName, results, options = {}) {
 
   let excelPath = null;
   if (options.generateExcelReport) {
-    const excelDir = path.resolve(process.cwd(), 'reports', 'ExcelReport');
+    const excelDirName = options.excelReportDirName || 'ExcelReport_reactapp';
+    const excelFileName = options.excelFileName || 'excelreport_reactapp.xlsx';
+    const excelDir = path.resolve(process.cwd(), 'reports', excelDirName);
     ensureDir(excelDir);
     excelPath = useConsolidatedFiles
-      ? path.join(excelDir, 'excelreport.xlsx')
-      : path.join(excelDir, `excelreport-${timestamp}.xlsx`);
+      ? path.join(excelDir, excelFileName)
+      : path.join(excelDir, `${path.basename(excelFileName, '.xlsx')}-${timestamp}.xlsx`);
     await writeExcelReport(results, excelPath);
   }
 
