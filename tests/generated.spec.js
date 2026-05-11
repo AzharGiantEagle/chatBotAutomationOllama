@@ -40,6 +40,41 @@ function readRuntimeResults() {
   }
   return parsed;
 }
+
+async function closeInitialPopupIfPresent(page, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  
+  // Try to click close button every iteration aggressively
+  while (Date.now() < deadline) {
+    try {
+      // Broad close button selectors (any button-like element with close text)
+      const closeButtonXPath = "//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'close')] | //*[@role='button' and contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'close')]";
+      
+      const closeButton = page.locator(`xpath=${closeButtonXPath}`).first();
+      const isVisible = await closeButton.isVisible({ timeout: 1000 }).catch(() => false);
+      
+      if (isVisible) {
+        // Found a close button - click it immediately with force
+        await closeButton.click({ force: true, timeout: 3000 }).catch(async () => {
+          // Fallback: try clicking with double-click or keyboard
+          await closeButton.dispatchEvent('click').catch(() => {});
+        });
+        return true;
+      }
+    } catch (error) {
+      // Silently continue polling
+    }
+
+    // Also try Escape key as universal close mechanism
+    try {
+      await page.press('body', 'Escape');
+    } catch (_) {}
+
+    await page.waitForTimeout(200);
+  }
+
+  return false;
+}
  
 const limitLabel = Number.isFinite(maxGeneratedCases) && maxGeneratedCases > 0
   ? `limit: ${maxGeneratedCases}`
@@ -83,6 +118,7 @@ for (const scenario of scenarios) {
     let result;
     try {
       await openChatbot(page);
+      await closeInitialPopupIfPresent(page, 20000);
       result = await executeScenario(page, scenarioToRun);
     } catch (error) {
       result = {

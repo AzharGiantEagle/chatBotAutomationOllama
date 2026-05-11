@@ -5,6 +5,13 @@ const { compareResponses, initializeAIClient } = require('../utils/aiMatcher');
 initializeAIClient();
 
 const responseMatchThreshold = Number(process.env.RESPONSE_MATCH_THRESHOLD || 40);
+const chatbotMaxLoadWaitMs = Number(process.env.CHATBOT_MAX_LOAD_WAIT_MS || 25000);
+const closeButtonSelectors = [
+  'xpath=//button[normalize-space()="Close"]',
+  'xpath=//button[@aria-label="Close modal"]',
+  'xpath=//*[@role="button" and normalize-space()="Close"]',
+  'button[aria-label="Close modal"]'
+];
 
 function normalize(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -36,17 +43,126 @@ function tokenOverlapScore(actual, expected) {
 }
 
 async function openChatbot(page) {
-  await page.goto(config.baseUrl, { waitUntil: 'domcontentloaded' });
+  // Auto-dismiss geolocation and other permission dialogs
+  page.on('dialog', async (dialog) => {
+    if (dialog.type() === 'alert' || dialog.message().toLowerCase().includes('location')) {
+      await dialog.dismiss().catch(() => {});
+    }
+  });
+
+  // Deny geolocation permission
+  await page.context().grantPermissions([]).catch(() => {});
+
+  const maxWaitMs = Number.isFinite(chatbotMaxLoadWaitMs) && chatbotMaxLoadWaitMs > 0
+    ? chatbotMaxLoadWaitMs
+    : 25000;
+  const deadline = Date.now() + maxWaitMs;
+
+  // Suppress cookie overlays from initial render onward to avoid click interception.
+  await page.addInitScript(() => {
+    const clearOverlay = () => {
+      const clearNode = (node) => {
+        if (!node) return;
+        node.style.display = 'none';
+        node.style.visibility = 'hidden';
+        node.style.pointerEvents = 'none';
+      };
+
+      clearNode(document.getElementById('klaro-cookie-notice'));
+      clearNode(document.getElementById('klaro'));
+      document.querySelectorAll('[id*="klaro"], [class*="cookie"]').forEach(clearNode);
+    };
+
+    window.addEventListener('DOMContentLoaded', clearOverlay);
+    window.addEventListener('load', clearOverlay);
+    setInterval(clearOverlay, 300);
+  }).catch(() => {});
+
+  await page.goto(config.baseUrl, {
+    waitUntil: 'domcontentloaded',
+    timeout: maxWaitMs
+  });
+
+  await dismissBlockingPopups(page);
+  await page.waitForTimeout(300);
+
+  await waitForChatbotInitialReadiness(page, Math.max(0, deadline - Date.now()));
+}
+
+async function waitForChatbotInitialReadiness(page, timeoutMs = 25000) {
+  if (timeoutMs <= 0) return;
+
+  const deadline = Date.now() + timeoutMs;
+  const readinessSelectors = [
+    `xpath=${config.ui.chatOpenButtonXPath}`,
+    `xpath=${config.ui.inputXPath}`,
+    config.ui.inputSelector,
+    '[aria-label*="chat" i]',
+    '[data-testid*="chat" i]'
+  ];
+
+  while (Date.now() < deadline) {
+    const remainingMs = Math.max(0, deadline - Date.now());
+
+    const readyLocator = await findVisibleLocatorInContexts(
+      page,
+      readinessSelectors,
+      Math.min(1000, remainingMs)
+    );
+
+    if (readyLocator) return true;
+
+    await page.waitForLoadState('networkidle', {
+      timeout: Math.min(1000, remainingMs)
+    }).then(() => true).catch(() => false);
+
+    await page.waitForTimeout(250);
+  }
+
+  // Continue execution even if chatbot readiness is not detected inside the cap.
+  return false;
 }
 
 function getContexts(page) {
   return [page, ...page.frames()];
 }
 
+async function dismissBlockingPopups(page) {
+  // Clear common cookie overlays that can block pointer events.
+  await page.evaluate(() => {
+    const clearNode = (node) => {
+      if (!node) return;
+      node.style.display = 'none';
+      node.style.visibility = 'hidden';
+      node.style.pointerEvents = 'none';
+      node.remove();
+    };
+
+    clearNode(document.getElementById('klaro-cookie-notice'));
+    clearNode(document.getElementById('klaro'));
+    document.querySelectorAll('[id*="klaro"], [class*="cookie"]').forEach(clearNode);
+  }).catch(() => {});
+
+  // Aggressively close modal/pop-up close buttons if present.
+  for (const context of getContexts(page)) {
+    for (const selector of closeButtonSelectors) {
+      const locator = context.locator(selector);
+      const count = await locator.count().catch(() => 0);
+      for (let index = 0; index < count; index += 1) {
+        const button = locator.nth(index);
+        const isVisible = await button.isVisible().catch(() => false);
+        if (!isVisible) continue;
+        await button.click({ force: true, timeout: 1000 }).catch(() => {});
+      }
+    }
+  }
+}
+
 async function findVisibleLocatorInContexts(page, selectors, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
+    await dismissBlockingPopups(page);
     for (const context of getContexts(page)) {
       for (const selector of selectors) {
         const locator = context.locator(selector).first();
@@ -64,24 +180,81 @@ async function findVisibleLocatorInContexts(page, selectors, timeoutMs = 8000) {
 }
 
 async function openChatWidget(page) {
-  const selectors = [
-    `xpath=${config.ui.chatOpenButtonXPath}`,
-    '[aria-label*="chat" i]',
-    '[data-testid*="chat" i]',
-    'button[class*="sc"]'
-  ];
+  // Requirement flow:
+  // 1) Close popup buttons if they appear.
+  // 2) If not present, click configured chat open button and continue.
+  await dismissBlockingPopups(page);
 
-  const openButton = await findVisibleLocatorInContexts(page, selectors, 12000);
-  if (openButton) {
-    await openButton.click().catch(() => {});
-    await page.waitForTimeout(500);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    // If input is already visible, chat is already open - don't click toggles.
+    const alreadyOpenInput = await findVisibleLocatorInContexts(page, [
+      `xpath=${config.ui.inputXPath}`,
+      config.ui.inputSelector
+    ], 1500);
+    if (alreadyOpenInput) return;
+
+    // chatOpenButtonXPath can be broad; prefer chat-like buttons and avoid close/send.
+    let fallbackButton = null;
+    for (const context of getContexts(page)) {
+      const candidates = context.locator(`xpath=${config.ui.chatOpenButtonXPath}`);
+      const count = await candidates.count().catch(() => 0);
+
+      for (let index = 0; index < count; index += 1) {
+        const button = candidates.nth(index);
+        const isVisible = await button.isVisible().catch(() => false);
+        if (!isVisible) continue;
+
+        const text = normalize(await button.innerText().catch(() => '')).toLowerCase();
+        const aria = normalize(await button.getAttribute('aria-label').catch(() => '')).toLowerCase();
+        const testId = normalize(await button.getAttribute('data-testid').catch(() => '')).toLowerCase();
+        const hint = `${text} ${aria} ${testId}`;
+
+        if (/\b(close|send)\b/.test(hint)) continue;
+        if (!fallbackButton) fallbackButton = button;
+
+        if (/\b(chat|assistant|help|message)\b/.test(hint)) {
+          await button.click().catch(() => {});
+          await page.waitForTimeout(500);
+          break;
+        }
+      }
+    }
+
+    if (fallbackButton) {
+      await fallbackButton.click().catch(() => {});
+      await page.waitForTimeout(500);
+    } else {
+      const fallbackOpenButton = await findVisibleLocatorInContexts(page, [
+        '[aria-label*="chat" i]',
+        '[data-testid*="chat" i]'
+      ], 4000);
+
+      if (fallbackOpenButton) {
+        await fallbackOpenButton.click().catch(() => {});
+        await page.waitForTimeout(500);
+      }
+    }
+
+    const postClickInput = await findVisibleLocatorInContexts(page, [
+      `xpath=${config.ui.inputXPath}`,
+      config.ui.inputSelector
+    ], 2500);
+    if (postClickInput) return;
+
+    await dismissBlockingPopups(page);
   }
 }
 
 async function findInput(page) {
+  // Prefer configured input locator, then broader fallbacks.
   const selectors = [
     `xpath=${config.ui.inputXPath}`,
-    config.ui.inputSelector
+    config.ui.inputSelector,
+    '#ge-chat-widget textarea:visible',
+    '#ge-chat-widget input[type="text"]:visible',
+    '#ge-chat-widget [contenteditable="true"]:visible',
+    'input[type="text"]:visible[placeholder*="message" i]',
+    'input[type="text"]:visible[aria-label*="message" i]'
   ];
 
   const input = await findVisibleLocatorInContexts(page, selectors, 20000);
@@ -114,6 +287,7 @@ async function getBotMessages(page) {
 }
 
 async function sendQuery(page, query) {
+  await dismissBlockingPopups(page);
   await openChatWidget(page);
 
   const input = await findInput(page);
@@ -130,7 +304,10 @@ async function sendQuery(page, query) {
   ], 8000);
 
   if (sendButton) {
-    await sendButton.click();
+    await sendButton.click().catch(async () => {
+      await dismissBlockingPopups(page);
+      await sendButton.click({ force: true });
+    });
   } else {
     await input.press('Enter');
   }
@@ -143,6 +320,7 @@ async function waitForNewBotResponse(page, previousMessages) {
   const previousSet = new Set(previousMessages.map((message) => normalize(message)));
 
   while (Date.now() < deadline) {
+    await dismissBlockingPopups(page);
     const currentMessages = await getBotMessages(page);
 
     const newest = [...currentMessages].reverse().find((message) => !previousSet.has(normalize(message)));
