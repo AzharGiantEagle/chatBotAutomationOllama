@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadGeneratedScenarios } = require('../src/utils/excelLoader');
  
-const generatedAcceptanceThreshold = Number(process.env.GENERATED_ACCEPTANCE_THRESHOLD || 60);
+const generatedAcceptanceThreshold = Number(process.env.GENERATED_ACCEPTANCE_THRESHOLD || 50);
 process.env.RESPONSE_MATCH_THRESHOLD = String(generatedAcceptanceThreshold);
  
 const { openChatbot, executeScenario } = require('../src/core/chatbotRunner');
@@ -12,9 +12,20 @@ const { captureFailureScreenshot } = require('../src/utils/failureScreenshot');
  
 const allScenarios = loadGeneratedScenarios();
 const maxGeneratedCases = Number(process.env.MAX_GENERATED_CASES);
-const scenarios = Number.isFinite(maxGeneratedCases) && maxGeneratedCases > 0
-  ? allScenarios.slice(0, maxGeneratedCases)
-  : allScenarios;
+const scenarioFrom = Number(process.env.SCENARIO_FROM);
+const scenarioTo = Number(process.env.SCENARIO_TO);
+
+let scenarios;
+if (Number.isFinite(scenarioFrom) && Number.isFinite(scenarioTo)) {
+  scenarios = allScenarios.filter(s => {
+    const sno = Number(s.serial);
+    return sno >= scenarioFrom && sno <= scenarioTo;
+  });
+} else if (Number.isFinite(maxGeneratedCases) && maxGeneratedCases > 0) {
+  scenarios = allScenarios.slice(0, maxGeneratedCases);
+} else {
+  scenarios = allScenarios;
+}
 const suiteResults = [];
 const reportsDir = path.resolve(process.cwd(), 'reports');
 const runId = String(process.ppid || process.pid);

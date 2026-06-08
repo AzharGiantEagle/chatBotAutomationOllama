@@ -3,7 +3,8 @@ require('dotenv').config();
 
 const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
 const apiKey = process.env.AZURE_OPENAI_KEY;
-const modelName = process.env.AZURE_OPENAI_MODEL || 'gpt-4';
+const deploymentName = process.env.AZURE_OPENAI_DEPLOYMENT || process.env.AZURE_OPENAI_MODEL || 'gpt-4';
+const apiVersion = process.env.AZURE_OPENAI_API_VERSION || '2024-02-15-preview';
 
 let client = null;
 let aiMatchingEnabled = false;
@@ -22,8 +23,8 @@ function initializeAIClient() {
     // Configure OpenAI client for Azure
     client = new OpenAI({
       apiKey: apiKey,
-      baseURL: `${endpoint.replace(/\/$/, '')}/openai/deployments/${modelName}`,
-      defaultQuery: { 'api-version': '2024-02-15-preview' },
+      baseURL: `${endpoint.replace(/\/$/, '')}/openai/deployments/${deploymentName}`,
+      defaultQuery: { 'api-version': apiVersion },
       defaultHeaders: { 'api-key': apiKey }
     });
     aiMatchingEnabled = true;
@@ -115,6 +116,14 @@ Respond with ONLY a JSON object in this exact format:
     };
 
   } catch (error) {
+    const isDeployment404 = error?.status === 404 || String(error?.message || '').includes('deployment for this resource does not exist');
+
+    if (isDeployment404) {
+      console.error(
+        `⚠️  Azure OpenAI deployment not found. Set AZURE_OPENAI_DEPLOYMENT (or AZURE_OPENAI_MODEL) to an existing deployment name. Current value: "${deploymentName}"`
+      );
+    }
+
     console.error('⚠️  Error calling Azure OpenAI:', error.message);
     return null;
   }
@@ -165,10 +174,10 @@ function getFallbackMatchPercentage(expectedResponse, actualResponse) {
  * Main function to compare responses with AI or fallback
  * @param {string} expectedResponse - The expected response
  * @param {string} actualResponse - The actual chatbot response
- * @param {number} threshold - Match threshold percentage (default: 40)
+ * @param {number} threshold - Match threshold percentage (default: 50)
  * @returns {Object} - { pass: boolean, percentage: number, reasoning: string }
  */
-async function compareResponses(expectedResponse, actualResponse, threshold = 40) {
+async function compareResponses(expectedResponse, actualResponse, threshold = 50) {
   if (!expectedResponse || !actualResponse) {
     return {
       pass: false,

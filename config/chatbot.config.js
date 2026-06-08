@@ -1,6 +1,6 @@
 module.exports = {
   baseUrl: process.env.CHATBOT_BASE_URL || 'https://wa-chatbotai-d501.azurewebsites.net/',
-  excelFile: process.env.EXCEL_FILE || 'GE Chat Bot_Test Scenarios.xlsx',
+  excelFile: process.env.EXCEL_FILE || 'testdata/GE Chat Bot_Test Scenarios.xlsx',
 
   ui: {
     chatOpenButtonXPath: "//div[@id=\"ge-chat-widget\"]//button",

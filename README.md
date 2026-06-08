@@ -36,7 +36,7 @@ cp .env.example .env
 
 ```env
 CHATBOT_BASE_URL=https://wa-chatbotai-d501.azurewebsites.net/
-EXCEL_FILE=GE Chat Bot_Test Scenarios.xlsx
+EXCEL_FILE=testdata/GE Chat Bot_Test Scenarios.xlsx
 ```
 
 ## Validate Excel Parsing

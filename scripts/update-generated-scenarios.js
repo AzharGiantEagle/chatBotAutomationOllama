@@ -4,7 +4,7 @@ const xlsx = require('xlsx');
 const config = require('../config/chatbot.config');
 
 const MAIN_EXCEL_FILE = path.resolve(process.cwd(), config.excelFile);
-const EVALUATIONS_FILE = path.resolve(process.cwd(), 'Final_Chatbot_Evaluations.xlsx');
+const EVALUATIONS_FILE = path.resolve(process.cwd(), 'testdata/Final_Chatbot_Evaluations.xlsx');
 
 /**
  * Load Question & Answer data from Final_Chatbot_Evaluations.xlsx

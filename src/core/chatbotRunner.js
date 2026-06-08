@@ -4,7 +4,7 @@ const { compareResponses, initializeAIClient } = require('../utils/aiMatcher');
 // Initialize AI client on module load
 initializeAIClient();
 
-const responseMatchThreshold = Number(process.env.RESPONSE_MATCH_THRESHOLD || 40);
+const responseMatchThreshold = Number(process.env.RESPONSE_MATCH_THRESHOLD || 50);
 const chatbotMaxLoadWaitMs = Number(process.env.CHATBOT_MAX_LOAD_WAIT_MS || 25000);
 const closeButtonSelectors = [
   'xpath=//button[normalize-space()="Close"]',

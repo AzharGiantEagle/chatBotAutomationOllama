@@ -20,6 +20,12 @@ function readWorkbook(workbookPath) {
     : path.resolve(process.cwd(), workbookPath);
 
   if (!fs.existsSync(resolved)) {
+    // Backward compatibility: older env files used just the filename at repo root.
+    // If not found, try testdata/<filename> automatically.
+    const fallback = path.resolve(process.cwd(), 'testdata', path.basename(workbookPath));
+    if (fs.existsSync(fallback)) {
+      return xlsx.readFile(fallback);
+    }
     throw new Error(`Excel file not found: ${resolved}`);
   }
 

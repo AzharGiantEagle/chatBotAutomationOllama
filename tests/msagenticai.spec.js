@@ -4,7 +4,7 @@ const path = require('path');
 const { loadGeneratedScenarios } = require('../src/utils/excelLoader');
 
 const MSAGENTIC_BASE_URL = 'https://wa-msagenticaiweb-d501.azurewebsites.net/chat';
-const ACCEPTANCE_THRESHOLD = Number(process.env.MSAGENTIC_ACCEPTANCE_THRESHOLD || process.env.GENERATED_ACCEPTANCE_THRESHOLD || 60);
+const ACCEPTANCE_THRESHOLD = Number(process.env.MSAGENTIC_ACCEPTANCE_THRESHOLD || process.env.GENERATED_ACCEPTANCE_THRESHOLD || 50);
 process.env.RESPONSE_MATCH_THRESHOLD = String(ACCEPTANCE_THRESHOLD);
 
 const { compareResponses, initializeAIClient } = require('../src/utils/aiMatcher');

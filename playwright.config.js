@@ -10,7 +10,7 @@ module.exports = defineConfig({
   },
   fullyParallel: false,
   retries: 0,
-  workers: 4,
+  workers: 6,
   reporter: [
     ['list'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
