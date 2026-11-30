@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadGeneratedScenarios } = require('../src/utils/excelLoader');
  
-const generatedAcceptanceThreshold = Number(process.env.GENERATED_ACCEPTANCE_THRESHOLD || 50);
+const generatedAcceptanceThreshold = Number(process.env.GENERATED_ACCEPTANCE_THRESHOLD || 60);
 process.env.RESPONSE_MATCH_THRESHOLD = String(generatedAcceptanceThreshold);
  
 const { openChatbot, executeScenario } = require('../src/core/chatbotRunner');

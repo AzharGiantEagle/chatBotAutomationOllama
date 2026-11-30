@@ -1,37 +1,24 @@
-const { OpenAI } = require('openai');
 require('dotenv').config();
 
-const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
-const apiKey = process.env.AZURE_OPENAI_KEY;
-const deploymentName = process.env.AZURE_OPENAI_DEPLOYMENT || process.env.AZURE_OPENAI_MODEL || 'gpt-4';
-const apiVersion = process.env.AZURE_OPENAI_API_VERSION || '2024-02-15-preview';
+const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').replace(/\/$/, '');
+const ollamaModel = process.env.OLLAMA_MODEL || 'llama3:latest';
 
-let client = null;
 let aiMatchingEnabled = false;
 
 /**
- * Initialize Azure OpenAI client
+ * Check that the local Ollama server is reachable and ready to serve requests.
  */
-function initializeAIClient() {
-  if (!endpoint || !apiKey) {
-    console.log('⚠️  Azure OpenAI credentials not found. Using fallback text matching.');
-    aiMatchingEnabled = false;
-    return false;
-  }
-
+async function initializeAIClient() {
   try {
-    // Configure OpenAI client for Azure
-    client = new OpenAI({
-      apiKey: apiKey,
-      baseURL: `${endpoint.replace(/\/$/, '')}/openai/deployments/${deploymentName}`,
-      defaultQuery: { 'api-version': apiVersion },
-      defaultHeaders: { 'api-key': apiKey }
-    });
+    const response = await fetch(`${ollamaBaseUrl}/api/tags`);
+    if (!response.ok) {
+      throw new Error(`Ollama responded with status ${response.status}`);
+    }
     aiMatchingEnabled = true;
-    console.log('✓ Azure OpenAI client initialized for semantic matching');
+    console.log(`✓ Ollama client initialized for semantic matching (model: ${ollamaModel})`);
     return true;
   } catch (error) {
-    console.error('⚠️  Failed to initialize Azure OpenAI client:', error.message);
+    console.log(`⚠️  Ollama server not reachable at ${ollamaBaseUrl} (${error.message}). Using fallback text matching.`);
     aiMatchingEnabled = false;
     return false;
   }
@@ -42,12 +29,12 @@ function initializeAIClient() {
  * Returns a match percentage (0-100)
  */
 async function getSemanticMatchPercentage(expectedResponse, actualResponse) {
-  if (!aiMatchingEnabled || !client) {
+  if (!aiMatchingEnabled) {
     console.log('⚠️  AI matching not available, using fallback');
     return null;
   }
 
-  const prompt = `You are an expert at comparing chatbot responses for semantic similarity. 
+  const prompt = `You are an expert at comparing chatbot responses for semantic similarity.
 Your task is to compare an expected response with an actual response and provide a match percentage.
 
 Instructions:
@@ -82,20 +69,31 @@ Respond with ONLY a JSON object in this exact format:
       { role: 'user', content: prompt }
     ];
 
-    const result = await client.chat.completions.create({
-      messages: messages,
-      temperature: 0.1,
-      max_completion_tokens: 500,
-      top_p: 0.95
+    const response = await fetch(`${ollamaBaseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: ollamaModel,
+        messages,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0 }
+      })
     });
 
-    if (!result.choices || result.choices.length === 0) {
-      console.error('⚠️  No response from Azure OpenAI');
+    if (!response.ok) {
+      console.error(`⚠️  Ollama request failed with status ${response.status}`);
       return null;
     }
 
-    const content = result.choices[0].message.content.trim();
-    
+    const result = await response.json();
+    const content = result?.message?.content?.trim();
+
+    if (!content) {
+      console.error('⚠️  No response from Ollama');
+      return null;
+    }
+
     // Try to extract JSON from the response
     let jsonMatch = content.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
@@ -104,7 +102,7 @@ Respond with ONLY a JSON object in this exact format:
     }
 
     const matchResult = JSON.parse(jsonMatch[0]);
-    
+
     if (typeof matchResult.matchPercentage !== 'number') {
       console.error('⚠️  Invalid match percentage in response:', matchResult);
       return null;
@@ -116,15 +114,7 @@ Respond with ONLY a JSON object in this exact format:
     };
 
   } catch (error) {
-    const isDeployment404 = error?.status === 404 || String(error?.message || '').includes('deployment for this resource does not exist');
-
-    if (isDeployment404) {
-      console.error(
-        `⚠️  Azure OpenAI deployment not found. Set AZURE_OPENAI_DEPLOYMENT (or AZURE_OPENAI_MODEL) to an existing deployment name. Current value: "${deploymentName}"`
-      );
-    }
-
-    console.error('⚠️  Error calling Azure OpenAI:', error.message);
+    console.error('⚠️  Error calling Ollama:', error.message);
     return null;
   }
 }
@@ -134,7 +124,7 @@ Respond with ONLY a JSON object in this exact format:
  */
 function getFallbackMatchPercentage(expectedResponse, actualResponse) {
   const normalize = (text) => String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-  
+
   const expectedNorm = normalize(expectedResponse);
   const actualNorm = normalize(actualResponse);
 
@@ -164,8 +154,8 @@ function getFallbackMatchPercentage(expectedResponse, actualResponse) {
   }
 
   const percentage = Math.round((intersection / expectedTokens.size) * 100);
-  return { 
-    percentage, 
+  return {
+    percentage,
     reasoning: `Token overlap: ${intersection}/${expectedTokens.size} tokens matched`
   };
 }
@@ -193,7 +183,7 @@ async function compareResponses(expectedResponse, actualResponse, threshold = 50
   // Try AI-based matching first
   if (aiMatchingEnabled) {
     matchResult = await getSemanticMatchPercentage(expectedResponse, actualResponse);
-    method = 'AI (Azure OpenAI)';
+    method = `AI (Ollama: ${ollamaModel})`;
   }
 
   // Fallback to text-based matching if AI fails or is unavailable

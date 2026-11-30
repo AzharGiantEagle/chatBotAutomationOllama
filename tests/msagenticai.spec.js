@@ -4,7 +4,8 @@ const path = require('path');
 const { loadGeneratedScenarios } = require('../src/utils/excelLoader');
 
 const MSAGENTIC_BASE_URL = 'https://wa-msagenticaiweb-d501.azurewebsites.net/chat';
-const ACCEPTANCE_THRESHOLD = Number(process.env.MSAGENTIC_ACCEPTANCE_THRESHOLD || process.env.GENERATED_ACCEPTANCE_THRESHOLD || 50);
+const ACCEPTANCE_THRESHOLD = Number(process.env.MSAGENTIC_ACCEPTANCE_THRESHOLD || process.env.GENERATED_ACCEPTANCE_THRESHOLD || 60);
+const MSAGENTIC_RESPONSE_TIMEOUT_MS = Number(process.env.MSAGENTIC_RESPONSE_TIMEOUT_MS || 120000);
 process.env.RESPONSE_MATCH_THRESHOLD = String(ACCEPTANCE_THRESHOLD);
 
 const { compareResponses, initializeAIClient } = require('../src/utils/aiMatcher');
@@ -27,6 +28,45 @@ initializeAIClient();
 
 function normalize(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function tokenize(text) {
+  return normalize(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => token.length > 2);
+}
+
+function tokenOverlapScore(actual, expected) {
+  const actualTokens = new Set(tokenize(actual));
+  const expectedTokens = new Set(tokenize(expected));
+  if (!actualTokens.size || !expectedTokens.size) return 0;
+
+  let intersection = 0;
+  for (const token of expectedTokens) {
+    if (actualTokens.has(token)) intersection += 1;
+  }
+
+  return intersection / expectedTokens.size;
+}
+
+function isMeaningfulBotText(message) {
+  const value = normalize(message).toLowerCase();
+  if (!value) return false;
+  if (value.length < 3) return false;
+  if (/^(typing|thinking|loading|\.\.\.|\.)$/.test(value)) return false;
+  return true;
+}
+
+function isUserEchoMessage(candidate, sentQuery) {
+  const candidateNormalized = normalize(candidate);
+  const queryNormalized = normalize(sentQuery);
+  if (!candidateNormalized || !queryNormalized) return false;
+
+  if (candidateNormalized.toLowerCase() === queryNormalized.toLowerCase()) return true;
+
+  return tokenOverlapScore(candidateNormalized, queryNormalized) >= 0.9;
 }
 
 function appendRuntimeResult(result) {
@@ -115,18 +155,30 @@ async function sendQuery(page, query) {
 /**
  * Poll until a new bot message appears that wasn't present before sending.
  */
-async function waitForNewBotResponse(page, previousMessages, timeoutMs = 45000) {
+async function waitForNewBotResponse(page, previousMessages, sentQuery = '', timeoutMs = MSAGENTIC_RESPONSE_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
   const previousSet = new Set(previousMessages.map((m) => normalize(m)));
+  const previousLastMessage = normalize(previousMessages[previousMessages.length - 1] || '');
 
   while (Date.now() < deadline) {
     const current = await getBotMessages(page);
-    const newest = [...current].reverse().find((m) => !previousSet.has(normalize(m)));
+    const newest = [...current].reverse().find((m) => {
+      const normalized = normalize(m);
+      if (!normalized || previousSet.has(normalized)) return false;
+      if (!isMeaningfulBotText(normalized)) return false;
+      if (isUserEchoMessage(normalized, sentQuery)) return false;
+      return true;
+    });
     if (newest) return newest;
 
-    if (current.length > previousMessages.length) {
-      const fallback = normalize(current[current.length - 1]);
-      if (fallback) return fallback;
+    const fallback = normalize(current[current.length - 1] || '');
+    if (
+      fallback &&
+      fallback !== previousLastMessage &&
+      isMeaningfulBotText(fallback) &&
+      !isUserEchoMessage(fallback, sentQuery)
+    ) {
+      return fallback;
     }
 
     await page.waitForTimeout(1000);
@@ -136,7 +188,7 @@ async function waitForNewBotResponse(page, previousMessages, timeoutMs = 45000) 
 }
 
 /**
- * Validate the actual response against expected using Azure OpenAI.
+ * Validate the actual response against expected using Ollama.
  */
 async function validateResponse(actual, expectedResponses) {
   if (!expectedResponses || expectedResponses.length === 0) {
@@ -219,7 +271,7 @@ for (const scenario of scenarios) {
 
       const beforeMessages = await getBotMessages(page);
       await sendQuery(page, scenarioToRun.query);
-      const actualResponse = await waitForNewBotResponse(page, beforeMessages);
+      const actualResponse = await waitForNewBotResponse(page, beforeMessages, scenarioToRun.query);
 
       const validation = await validateResponse(actualResponse, scenarioToRun.expectedResponses);
 

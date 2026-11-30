@@ -4,6 +4,7 @@ module.exports = {
 
   ui: {
     chatOpenButtonXPath: "//div[@id=\"ge-chat-widget\"]//button",
+    chatOpenButtonSelector: '#ge-chat-widget button:has([data-testid="messageSquare"]), #ge-chat-widget button',
     inputXPath: "//div[@id=\"ge-chat-widget\"]//input[@type='text']",
     sendButtonXPath: "//button[@data-testid='sendButton']",
     botMessageXPath: "//div[@id=\"ge-chat-widget\"]//div[@type='bot'][.//p and not(.//img)]",
@@ -25,6 +26,7 @@ module.exports = {
     ].join(', '),
 
     botMessageSelector: [
+      'div[type="bot"]',
       '[data-testid*="bot" i]',
       '.bot-message',
       '.message.bot',
@@ -41,6 +43,6 @@ module.exports = {
   waits: {
     postSendMs: 800,
     responsePollMs: 1000,
-    responseTimeoutMs: 60000
+    responseTimeoutMs: Number(process.env.CHATBOT_RESPONSE_TIMEOUT_MS || 120000)
   }
 };

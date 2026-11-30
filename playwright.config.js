@@ -4,13 +4,13 @@ require('dotenv').config();
 module.exports = defineConfig({
   testDir: './tests',
   testMatch: ['**/*.spec.js', '**/*.spec.ts', '**/chathelper.js'],
-  timeout: 120000,
+  timeout: Number(process.env.PLAYWRIGHT_TEST_TIMEOUT_MS || 180000),
   expect: {
     timeout: 15000,
   },
   fullyParallel: false,
   retries: 0,
-  workers: 6,
+  workers: 4,
   reporter: [
     ['list'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],

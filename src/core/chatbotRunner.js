@@ -4,7 +4,7 @@ const { compareResponses, initializeAIClient } = require('../utils/aiMatcher');
 // Initialize AI client on module load
 initializeAIClient();
 
-const responseMatchThreshold = Number(process.env.RESPONSE_MATCH_THRESHOLD || 50);
+const responseMatchThreshold = Number(process.env.RESPONSE_MATCH_THRESHOLD || 60);
 const chatbotMaxLoadWaitMs = Number(process.env.CHATBOT_MAX_LOAD_WAIT_MS || 25000);
 const closeButtonSelectors = [
   'xpath=//button[normalize-space()="Close"]',
@@ -40,6 +40,25 @@ function tokenOverlapScore(actual, expected) {
   }
 
   return intersection / expectedTokens.size;
+}
+
+function isMeaningfulBotText(message) {
+  const value = normalize(message).toLowerCase();
+  if (!value) return false;
+  if (value.length < 3) return false;
+  if (/^(typing|thinking|loading|\.\.\.|\.)$/.test(value)) return false;
+  return true;
+}
+
+function isUserEchoMessage(candidate, sentQuery) {
+  const candidateNormalized = normalize(candidate);
+  const queryNormalized = normalize(sentQuery);
+  if (!candidateNormalized || !queryNormalized) return false;
+
+  if (candidateNormalized.toLowerCase() === queryNormalized.toLowerCase()) return true;
+
+  const overlap = tokenOverlapScore(candidateNormalized, queryNormalized);
+  return overlap >= 0.9;
 }
 
 async function openChatbot(page) {
@@ -94,6 +113,7 @@ async function waitForChatbotInitialReadiness(page, timeoutMs = 25000) {
 
   const deadline = Date.now() + timeoutMs;
   const readinessSelectors = [
+    config.ui.chatOpenButtonSelector,
     `xpath=${config.ui.chatOpenButtonXPath}`,
     `xpath=${config.ui.inputXPath}`,
     config.ui.inputSelector,
@@ -193,29 +213,36 @@ async function openChatWidget(page) {
     ], 1500);
     if (alreadyOpenInput) return;
 
-    // chatOpenButtonXPath can be broad; prefer chat-like buttons and avoid close/send.
+    // Prefer CSS first because Playwright CSS selectors pierce open shadow DOM.
     let fallbackButton = null;
     for (const context of getContexts(page)) {
-      const candidates = context.locator(`xpath=${config.ui.chatOpenButtonXPath}`);
-      const count = await candidates.count().catch(() => 0);
+      const launcherSelectors = [
+        config.ui.chatOpenButtonSelector,
+        `xpath=${config.ui.chatOpenButtonXPath}`
+      ];
 
-      for (let index = 0; index < count; index += 1) {
-        const button = candidates.nth(index);
-        const isVisible = await button.isVisible().catch(() => false);
-        if (!isVisible) continue;
+      for (const selector of launcherSelectors) {
+        const candidates = context.locator(selector);
+        const count = await candidates.count().catch(() => 0);
 
-        const text = normalize(await button.innerText().catch(() => '')).toLowerCase();
-        const aria = normalize(await button.getAttribute('aria-label').catch(() => '')).toLowerCase();
-        const testId = normalize(await button.getAttribute('data-testid').catch(() => '')).toLowerCase();
-        const hint = `${text} ${aria} ${testId}`;
+        for (let index = 0; index < count; index += 1) {
+          const button = candidates.nth(index);
+          const isVisible = await button.isVisible().catch(() => false);
+          if (!isVisible) continue;
 
-        if (/\b(close|send)\b/.test(hint)) continue;
-        if (!fallbackButton) fallbackButton = button;
+          const text = normalize(await button.innerText().catch(() => '')).toLowerCase();
+          const aria = normalize(await button.getAttribute('aria-label').catch(() => '')).toLowerCase();
+          const testId = normalize(await button.getAttribute('data-testid').catch(() => '')).toLowerCase();
+          const hint = `${text} ${aria} ${testId}`;
 
-        if (/\b(chat|assistant|help|message)\b/.test(hint)) {
-          await button.click().catch(() => {});
-          await page.waitForTimeout(500);
-          break;
+          if (/\b(close|send)\b/.test(hint)) continue;
+          if (!fallbackButton) fallbackButton = button;
+
+          if (/\b(chat|assistant|help|message)\b/.test(hint)) {
+            await button.click().catch(() => {});
+            await page.waitForTimeout(500);
+            break;
+          }
         }
       }
     }
@@ -286,11 +313,9 @@ async function getBotMessages(page) {
   return [...new Set(messages)];
 }
 
-async function sendQuery(page, query) {
+async function sendQuery(page, query, preparedInput = null) {
   await dismissBlockingPopups(page);
-  await openChatWidget(page);
-
-  const input = await findInput(page);
+  const input = preparedInput || await findInput(page);
 
   try {
     await input.fill('');
@@ -315,20 +340,34 @@ async function sendQuery(page, query) {
   await page.waitForTimeout(config.waits.postSendMs);
 }
 
-async function waitForNewBotResponse(page, previousMessages) {
+async function waitForNewBotResponse(page, previousMessages, sentQuery = '') {
   const deadline = Date.now() + config.waits.responseTimeoutMs;
   const previousSet = new Set(previousMessages.map((message) => normalize(message)));
+  const previousLastMessage = normalize(previousMessages[previousMessages.length - 1] || '');
 
   while (Date.now() < deadline) {
     await dismissBlockingPopups(page);
     const currentMessages = await getBotMessages(page);
 
-    const newest = [...currentMessages].reverse().find((message) => !previousSet.has(normalize(message)));
+    const newest = [...currentMessages]
+      .reverse()
+      .find((message) => {
+        const normalized = normalize(message);
+        if (!normalized || previousSet.has(normalized)) return false;
+        if (!isMeaningfulBotText(normalized)) return false;
+        if (isUserEchoMessage(normalized, sentQuery)) return false;
+        return true;
+      });
     if (newest) return newest;
 
-    if (currentMessages.length > previousMessages.length) {
-      const fallback = normalize(currentMessages[currentMessages.length - 1]);
-      if (fallback) return fallback;
+    const currentLastMessage = normalize(currentMessages[currentMessages.length - 1] || '');
+    if (
+      currentLastMessage &&
+      currentLastMessage !== previousLastMessage &&
+      isMeaningfulBotText(currentLastMessage) &&
+      !isUserEchoMessage(currentLastMessage, sentQuery)
+    ) {
+      return currentLastMessage;
     }
 
     await page.waitForTimeout(config.waits.responsePollMs);
@@ -395,9 +434,15 @@ async function validateResponse(actual, expectedResponses) {
 }
 
 async function executeScenario(page, scenario) {
+  // Open widget and capture baseline messages before sending query so
+  // initial greeting/content is not treated as the query response.
+  await dismissBlockingPopups(page);
+  await openChatWidget(page);
+  const input = await findInput(page);
+
   const beforeMessages = await getBotMessages(page);
-  await sendQuery(page, scenario.query);
-  const actualResponse = await waitForNewBotResponse(page, beforeMessages);
+  await sendQuery(page, scenario.query, input);
+  const actualResponse = await waitForNewBotResponse(page, beforeMessages, scenario.query);
 
   const validation = await validateResponse(actualResponse, scenario.expectedResponses);
 

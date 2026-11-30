@@ -28,9 +28,6 @@
     "xlsx": "^0.18.5"
   },
   "dependencies": {
-    "@azure/core-auth": "^1.10.1",
-    "@azure/openai": "^2.0.0",
-    "exceljs": "^4.4.0",
-    "openai": "^6.37.0"
+    "exceljs": "^4.4.0"
   }
 }

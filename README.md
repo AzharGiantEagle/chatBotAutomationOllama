@@ -37,6 +37,11 @@ cp .env.example .env
 ```env
 CHATBOT_BASE_URL=https://wa-chatbotai-d501.azurewebsites.net/
 EXCEL_FILE=testdata/GE Chat Bot_Test Scenarios.xlsx
+
+# Optional timeout overrides (milliseconds)
+CHATBOT_RESPONSE_TIMEOUT_MS=120000
+MSAGENTIC_RESPONSE_TIMEOUT_MS=120000
+PLAYWRIGHT_TEST_TIMEOUT_MS=180000
 ```
 
 ## Validate Excel Parsing
