@@ -24,6 +24,7 @@ async function writeExcelReport(results, filePath) {
     { header: 'Query', key: 'query', width: 40 },
     { header: 'Expected Response', key: 'expectedResponse', width: 50 },
     { header: 'Actual Response', key: 'actualResponse', width: 50 },
+    { header: 'Match %', key: 'matchPercentage', width: 12 },
     { header: 'Result', key: 'result', width: 14 }
   ];
 
@@ -39,6 +40,7 @@ async function writeExcelReport(results, filePath) {
       query: row.query || '',
       expectedResponse,
       actualResponse: row.actualResponse || '',
+      matchPercentage: row.percentage || 0,
       result: resultText
     });
 
